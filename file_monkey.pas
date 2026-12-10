@@ -130,6 +130,7 @@ var
   fStream: TBaseStreamReader;
   tempTags: TTags;
   HaveID3V2: boolean;
+  ID3Size: DWord;
   BlocksPerFrame: Integer;
 
   APE: APE_HEADER;     // common header
@@ -141,8 +142,11 @@ begin
   Result := inherited LoadFromFile(AFileName);
   fStream := TBaseStreamReader.Create(fileName, fmOpenRead or fmShareDenyNone);
   try
+    ID3Size := 0;
     tempTags := TID3Tags.Create;
     HaveID3V2 := tempTags.ReadFromStream(fStream);
+    if HaveID3V2 then
+      ID3Size := TID3Tags(tempTags).Size;
     fStream.Position := 0;
     ftags := TAPETags.Create;
     Result := ftags.ReadFromStream(fStream);
@@ -152,11 +156,9 @@ begin
       fTags := tempTags;
     end
     else
-        tempTags.free;
-    if HaveID3V2 then
-      fStream.Seek(TID3Tags(tempTags).Size, soFromBeginning)
-    else
-      fStream.Seek(0, soFromBeginning);
+      tempTags.Free;
+
+    fStream.Seek(ID3Size, soFromBeginning);
 
     FillByte(APE, sizeof(APE), 0);
     if (fStream.Read(APE, sizeof(APE)) = sizeof(APE)) and (StrLComp(@APE.cID[0], 'MAC ', 4) = 0) then
@@ -167,7 +169,7 @@ begin
         if (fStream.Read(APE_DESC, sizeof(APE_DESC)) = sizeof(APE_DESC)) then
         begin
           // seek past description header
-          if APE_DESC.nDescriptorBytes <> 52 then
+          if APE_DESC.nDescriptorBytes > 52 then
             fStream.Seek(APE_DESC.nDescriptorBytes - 52, soFromCurrent);
           // load new ape_header
           if APE_DESC.nHeaderBytes > sizeof(APE_NEW) then
@@ -233,24 +235,32 @@ begin
   DestStream := TBaseStreamReader.Create(AFileName, fmCreate or fmOpenReadWrite or fmShareDenyNone);
 
   try
-    SourceStream.Seek(SourceStream.Size - SizeOf(TID3V1Record), soFromBeginning);
-    SourceStream.Read(V1Rec, SizeOf(TID3V1Record));
-
-    if V1Rec.Header <> 'TAG' then
-      Offset := 0
-    else
-      Offset := SizeOf(V1Rec);
-
-    SourceStream.Seek(SourceStream.Size - SizeOf(TAPEHeader) - offset, soFromBeginning);
-    SourceStream.Read(Header, sizeof(TAPEHeader));
-
-    if string(Header.Marker) = APE_IDENTIFIER then
+    Offset := 0;
+    if SourceStream.Size >= SizeOf(TID3V1Record) then
     begin
-      Offset := offset + header.TagSize;
-      SourceStream.Seek(SourceStream.Size - SizeOf(Header) - offset, soFromBeginning);
-      SourceStream.Read(Header, sizeof(Header));
-      if string(Header.Marker) = APE_IDENTIFIER then
-        Offset := offset + sizeof(Header);
+      SourceStream.Seek(SourceStream.Size - SizeOf(TID3V1Record), soFromBeginning);
+      SourceStream.Read(V1Rec, SizeOf(TID3V1Record));
+      if V1Rec.Header = 'TAG' then
+        Offset := SizeOf(V1Rec);
+    end;
+
+    if SourceStream.Size >= SizeOf(TAPEHeader) + offset then
+    begin
+      SourceStream.Seek(SourceStream.Size - SizeOf(TAPEHeader) - offset, soFromBeginning);
+      SourceStream.Read(Header, sizeof(TAPEHeader));
+
+      if (string(Header.Marker) = APE_IDENTIFIER) and
+         (SourceStream.Size >= int64(header.TagSize) + offset) then
+      begin
+        Offset := offset + header.TagSize;
+        if SourceStream.Size >= SizeOf(Header) + offset then
+        begin
+          SourceStream.Seek(SourceStream.Size - SizeOf(Header) - offset, soFromBeginning);
+          SourceStream.Read(Header, sizeof(Header));
+          if string(Header.Marker) = APE_IDENTIFIER then
+            Offset := offset + sizeof(Header);
+        end;
+      end;
     end;
 
     SourceStream.Position := 0;

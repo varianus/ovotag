@@ -17,6 +17,8 @@ type
   end;
 
   TAAcTest = class(TAudioFileTest)
+  published
+    procedure TestNotUpdateable;
   end;
 
 
@@ -30,6 +32,20 @@ end;
 function TAAcTestSetup.GetClass: TTagReaderClass;
 begin
   Result := TMp4Reader;
+end;
+
+procedure TAAcTest.TestNotUpdateable;
+var
+  DummyOut: string;
+begin
+  AssertFalse(Tags.isUpdateable);
+  DummyOut := GetTempFileName('', 'ovotag_aac_ro_') + '.aac';
+  try
+    AssertFalse(Tags.SaveToFile(DummyOut));
+  finally
+    if FileExists(DummyOut) then
+      DeleteFile(DummyOut);
+  end;
 end;
 
 initialization

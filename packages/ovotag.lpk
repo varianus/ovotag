@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <CONFIG>
-  <Package Version="5">
+  <Package Version="6">
     <Name Value="ovotag"/>
     <Type Value="RunAndDesignTime"/>
     <Author Value="Marco Caselli &lt;marcocas@gmail.com>"/>
@@ -11,10 +11,15 @@
         <OtherUnitFiles Value=".."/>
         <UnitOutputDirectory Value="lib/$(TargetCPU)-$(TargetOS)"/>
       </SearchPaths>
+      <Linking>
+        <Debugging>
+          <DebugInfoType Value="dsDwarf3"/>
+        </Debugging>
+      </Linking>
     </CompilerOptions>
     <Description Value="Library to extract and modify meta-data (&quot;tags&quot;) from several audio files format"/>
     <License Value="Modified LGPL"/>
-    <Version Major="1"/>
+    <Version Major="2"/>
     <Files>
       <Item>
         <Filename Value="../audiotag.pas"/>
@@ -58,7 +63,7 @@
       </Item>
       <Item>
         <Filename Value="../file_wave.pas"/>
-        <UnitName Value="file_Wave"/>
+        <UnitName Value="file_wave"/>
       </Item>
       <Item>
         <Filename Value="../file_wma.pas"/>
@@ -102,7 +107,7 @@
       </Item>
       <Item>
         <Filename Value="../registerallreader.pas"/>
-        <UnitName Value="registerallreader"/>
+        <UnitName Value="RegisterAllReader"/>
       </Item>
     </Files>
     <LazDoc Paths="../doc"/>

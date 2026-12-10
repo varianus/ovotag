@@ -17,6 +17,8 @@ type
   end;
 
   TWavTest = class(TAudioFileTest)
+  published
+    procedure TestNotUpdateable;
   end;
 
 
@@ -30,6 +32,20 @@ end;
 function TWavTestSetup.GetClass: TTagReaderClass;
 begin
   Result := TWaveReader;
+end;
+
+procedure TWavTest.TestNotUpdateable;
+var
+  DummyOut: string;
+begin
+  AssertFalse(Tags.isUpdateable);
+  DummyOut := GetTempFileName('', 'ovotag_wav_ro_') + '.wav';
+  try
+    AssertFalse(Tags.SaveToFile(DummyOut));
+  finally
+    if FileExists(DummyOut) then
+      DeleteFile(DummyOut);
+  end;
 end;
 
 initialization

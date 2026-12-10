@@ -135,6 +135,7 @@ function TWMAReader.DumpInfo: TMediaProperty;
 begin
   Result := inherited DumpInfo;
   Result.BitRate:= fBitRate;
+  Result.Sampling:= fSampling;
   Result.ChannelMode:= fChannelMode;
 end;
 
@@ -152,55 +153,56 @@ begin
 
   if ContentDescription.TitleLength > 0 then
   begin
-    SetLength(tmpValue, ContentDescription.TitleLength);
     if fTags.FramesByID['Title'] = nil then
     begin
+      SetLength(tmpValue, ContentDescription.TitleLength);
       Frame := TWMAFrame.Create('Title');
       Frame.DataType := 0;
       AStream.Read(tmpValue[0], ContentDescription.TitleLength);
       Frame.CopyBuffer(tmpValue[0], ContentDescription.TitleLength);
       fTags.Add(Frame);
-    end;
+    end
+    else
+      AStream.Seek(ContentDescription.TitleLength, soFromCurrent);
   end;
 
   if ContentDescription.AuthorLength > 0 then
   begin
-    SetLength(tmpValue, ContentDescription.AuthorLength);
     if fTags.FramesByID['Author'] = nil then
     begin
+      SetLength(tmpValue, ContentDescription.AuthorLength);
       Frame := TWMAFrame.Create('Author');
       Frame.DataType := 0;
       AStream.Read(tmpValue[0], ContentDescription.AuthorLength);
       Frame.CopyBuffer(tmpValue[0], ContentDescription.AuthorLength);
       fTags.Add(Frame);
-    end;
+    end
+    else
+      AStream.Seek(ContentDescription.AuthorLength, soFromCurrent);
   end;
 
   if ContentDescription.CopyrightLength > 0 then
-  begin
-    SetLength(tmpValue, ContentDescription.CopyrightLength);
-    AStream.Read(tmpValue[0], ContentDescription.CopyrightLength);
-  end;
+    AStream.Seek(ContentDescription.CopyrightLength, soFromCurrent);
 
   if ContentDescription.DescriptionLength > 0 then
   begin
-    SetLength(tmpValue, ContentDescription.DescriptionLength);
     if fTags.FramesByID['WM/DESCRIPTION'] = nil then
       begin
+        SetLength(tmpValue, ContentDescription.DescriptionLength);
         Frame := TWMAFrame.Create('WM/DESCRIPTION');
         Frame.DataType := 0;
         AStream.Read(tmpValue[0], ContentDescription.DescriptionLength);
         Frame.CopyBuffer(tmpValue[0], ContentDescription.DescriptionLength);
         fTags.Add(Frame);
-      end;
-    end;
+      end
+    else
+      AStream.Seek(ContentDescription.DescriptionLength, soFromCurrent);
+  end;
 
   if ContentDescription.RatingLength > 0 then
-  begin
-    SetLength(tmpValue, ContentDescription.RatingLength);
-    AStream.Read(tmpValue[0], ContentDescription.RatingLength);
-  end;
- SetLength(tmpValue, 0);
+    AStream.Seek(ContentDescription.RatingLength, soFromCurrent);
+
+  SetLength(tmpValue, 0);
 end;
 
 function TWMAReader.LoadFromFile(AFileName: Tfilename): boolean;
@@ -286,8 +288,8 @@ var
 //  FileProperty: TWMAFileProperty;
 //  StreamProperty: TWMAStreamProperty;
   ContentDescription: TWMAContentDescription;
-  NewSize: word;
-  fOrigCount : word;
+  NewSize: QWord;
+  fOrigCount : DWord;
   i: integer;
 begin
   Result := inherited SaveToFile(AFileName);
@@ -342,13 +344,26 @@ begin
     end;
 
     if Not fHaveExtendedDescription then
-       NewSize :=  NewSize + fTags.WriteToStream(DestStream) + SizeOf(SubObjHeader);
+    begin
+      MemoryStream := TMemoryStream.Create;
+      try
+        fTags.WriteToStream(MemoryStream);
+        MemoryStream.Position := 0;
+        SubObjHeader.ObjectID := WMA_EXTENDED_CONTENT_DESCRIPTION;
+        SubObjHeader.ObjectSize := MemoryStream.Size + SizeOf(SubObjHeader);
+        DestStream.Write(SubObjHeader, SizeOf(SubObjHeader));
+        DestStream.CopyFrom(MemoryStream, MemoryStream.Size);
+        NewSize := NewSize + SubObjHeader.ObjectSize;
+      finally
+        MemoryStream.Free;
+      end;
+    end;
 
     DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
     DestStream.Seek(0, soFromBeginning);
     Header.ObjectHeader.ObjectSize:= NewSize;
     DestStream.WriteBuffer(Header, SizeOf(Header));
-
+    Result := True;
 
   finally
     SourceStream.free;
