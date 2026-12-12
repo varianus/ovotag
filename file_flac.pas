@@ -129,37 +129,41 @@ begin
                   Int64(StreamInfo[18]);
     end;
 
-    if (Header.MetaDataBlockHeader[1] and $80) <> 0 then
-      exit;
+    if (Header.MetaDataBlockHeader[1] and $80) = 0 then
+    begin
+      repeat
+        if fStream.Read(BlockHeader, SizeOf(BlockHeader)) <> SizeOf(BlockHeader) then
+          Break;
+        BlockType := (BlockHeader[1] and $7F);
+        BlockLength := (BlockHeader[2] shl 16) or (BlockHeader[3] shl 8) or
+          (BlockHeader[4]);
+        BlockStart := fStream.Position;
+        case BlockType of
+          BLOCK_TYPE_VORBIS_COMMENT:
+          begin
+            if not assigned(fTags) then
+               ftags := TVorbisTags.Create;
+            ftags.ReadFromStream(fStream);
+            fStream.Seek(BlockStart + BlockLength, soFromBeginning);
+          end;
+          BLOCK_TYPE_PICTURE:
+          begin
+            if not assigned(fTags) then
+               ftags := TVorbisTags.Create;
+            ftags.ReadImageFromStream(fStream);
+            fStream.Seek(BlockStart + BlockLength, soFromBeginning);
+          end;
 
-    repeat
-      fStream.Read(BlockHeader, SizeOf(BlockHeader));
-      BlockType := (BlockHeader[1] and $7F);
-      BlockLength := (BlockHeader[2] shl 16) or (BlockHeader[3] shl 8) or
-        (BlockHeader[4]);
-      BlockStart := fStream.Position;
-      case BlockType of
-        BLOCK_TYPE_VORBIS_COMMENT:
-        begin
-          if not assigned(fTags) then
-             ftags := TVorbisTags.Create;
-          ftags.ReadFromStream(fStream);
-          fStream.Seek(BlockStart + BlockLength, soFromBeginning);
+          else
+            fStream.Seek(BlockLength, soFromCurrent);
         end;
-        BLOCK_TYPE_PICTURE:
-        begin
-          if not assigned(fTags) then
-             ftags := TVorbisTags.Create;
-          ftags.ReadImageFromStream(fStream);
-          fStream.Seek(BlockStart + BlockLength, soFromBeginning);
-        end;
+      until ((BlockHeader[1] and $80) <> 0) or (fStream.Position >= fStream.Size);
+    end;
 
-        else
-          fStream.Seek(BlockLength, soFromCurrent);
-      end;
-    until ((BlockHeader[1] and $80) <> 0) or (fStream.Position >= fStream.Size);
+    if not Assigned(fTags) then
+      fTags := TVorbisTags.Create;
 
-    Result := Assigned(fTags) and (fTags.Count > 0);
+    Result := fTags.Count > 0;
   finally
     dur := getDuration;
     if dur > 0 then
@@ -181,68 +185,150 @@ var
   BlockHeader: TMetaDataBlockHeader;
   BlockLength: integer;
   BlockType: integer;
-  MemoryStream : TmemoryStream;
-//  HaveTags :boolean;
-
+  MemoryStream: TMemoryStream;
+  OrigStreamInfoLast, IsLastBlock, WroteVorbis, SameFile: boolean;
+  TargetWriteName, BackupFile: Tfilename;
 begin
+  Result := False;
+  if (not Assigned(fTags)) or (FileName = '') or (not FileExists(FileName)) then
+    Exit;
+
   inherited SaveToFile(AFilename);
-  SourceStream := TBaseStreamReader.Create(FileName, fmOpenRead or fmShareDenyNone);
-  DestStream := TBaseStreamReader.Create(AFileName, fmCreate or fmOpenReadWrite or fmShareDenyNone);
-  Result := false;
+  SameFile := ExpandFileName(AFileName) = ExpandFileName(FileName);
+  if SameFile then
+    TargetWriteName := ChangeFileExt(AFileName, '.~.' + ExtractFileExt(AFileName))
+  else
+    TargetWriteName := AFileName;
+
+  SourceStream := nil;
+  DestStream := nil;
+  MemoryStream := TMemoryStream.Create;
   try
-    SourceStream.Read(Header, sizeof(Header));
+    fTags.WriteToStream(MemoryStream);
+    if MemoryStream.Size > $FFFFFF then
+      Exit;
+
+    SourceStream := TBaseStreamReader.Create(FileName, fmOpenRead or fmShareDenyNone);
+    if SourceStream.Read(Header, sizeof(Header)) <> sizeof(Header) then
+      Exit;
     if Header.Marker <> FLAC_IDENTIFIER then
-      exit;
+      Exit;
+    if (Header.MetaDataBlockHeader[1] and $7F) <> 0 then
+      Exit;
 
-    if (Header.MetaDataBlockHeader[1] and $80) <> 0 then
-      exit;
+    OrigStreamInfoLast := (Header.MetaDataBlockHeader[1] and $80) <> 0;
+    Header.MetaDataBlockHeader[1] := Header.MetaDataBlockHeader[1] and $7F;
 
-    DestStream.Write(Header, sizeof(Header));
-    repeat
-      SourceStream.Read(BlockHeader, SizeOf(BlockHeader));
-      BlockType := (BlockHeader[1] and $7F);
-      BlockLength := (BlockHeader[2] shl 16) or (BlockHeader[3] shl 8) or
-        (BlockHeader[4]);
-      case BlockType of
-        BLOCK_TYPE_VORBIS_COMMENT:
+    DestStream := TBaseStreamReader.Create(TargetWriteName, fmCreate or fmOpenReadWrite or fmShareDenyNone);
+    DestStream.WriteBuffer(Header, sizeof(Header));
+
+    WroteVorbis := False;
+    if OrigStreamInfoLast then
+    begin
+      MemoryStream.Position := 0;
+      BlockLength := MemoryStream.Size;
+      BlockHeader[1] := $80 or BLOCK_TYPE_VORBIS_COMMENT;
+      BlockHeader[2] := (BlockLength and $ff0000) shr 16;
+      BlockHeader[3] := (BlockLength and $00ff00) shr 8;
+      BlockHeader[4] := (BlockLength and $0000ff);
+      DestStream.WriteBuffer(BlockHeader, SizeOf(BlockHeader));
+      if BlockLength > 0 then
+        DestStream.CopyFrom(MemoryStream, BlockLength);
+      WroteVorbis := True;
+    end
+    else
+    begin
+      repeat
+        if SourceStream.Read(BlockHeader, SizeOf(BlockHeader)) <> SizeOf(BlockHeader) then
+          Exit;
+        IsLastBlock := (BlockHeader[1] and $80) <> 0;
+        BlockType := (BlockHeader[1] and $7F);
+        BlockLength := (BlockHeader[2] shl 16) or (BlockHeader[3] shl 8) or
+          (BlockHeader[4]);
+        if (BlockLength < 0) or (SourceStream.Position + BlockLength > SourceStream.Size) then
+          Exit;
+
+        if BlockType = BLOCK_TYPE_VORBIS_COMMENT then
         begin
           SourceStream.Seek(BlockLength, soFromCurrent);
-          MemoryStream := TMemoryStream.Create;
-          try
-            fTags.WriteToStream(MemoryStream);
-            MemoryStream.Position:= 0;
-            BlockLength:= MemoryStream.Size;
-            BlockHeader[2] := (BlockLength and $ff0000) shr 16;
-            BlockHeader[3] := (BlockLength and $00ff00) shr 8;
-            BlockHeader[4] := (BlockLength and $0000ff);
-            DestStream.Write(BlockHeader, SizeOf(BlockHeader));
+          MemoryStream.Position := 0;
+          BlockLength := MemoryStream.Size;
+          BlockHeader[2] := (BlockLength and $ff0000) shr 16;
+          BlockHeader[3] := (BlockLength and $00ff00) shr 8;
+          BlockHeader[4] := (BlockLength and $0000ff);
+          DestStream.WriteBuffer(BlockHeader, SizeOf(BlockHeader));
+          if BlockLength > 0 then
             DestStream.CopyFrom(MemoryStream, BlockLength);
-          finally
-            MemoryStream.Free;
-          end;
-        end;
+          WroteVorbis := True;
+        end
+        else if IsLastBlock and (not WroteVorbis) then
+        begin
+          BlockHeader[1] := BlockHeader[1] and $7F;
+          DestStream.WriteBuffer(BlockHeader, SizeOf(BlockHeader));
+          if BlockLength > 0 then
+            DestStream.CopyFrom(SourceStream, BlockLength);
 
+          MemoryStream.Position := 0;
+          BlockLength := MemoryStream.Size;
+          BlockHeader[1] := $80 or BLOCK_TYPE_VORBIS_COMMENT;
+          BlockHeader[2] := (BlockLength and $ff0000) shr 16;
+          BlockHeader[3] := (BlockLength and $00ff00) shr 8;
+          BlockHeader[4] := (BlockLength and $0000ff);
+          DestStream.WriteBuffer(BlockHeader, SizeOf(BlockHeader));
+          if BlockLength > 0 then
+            DestStream.CopyFrom(MemoryStream, BlockLength);
+          WroteVorbis := True;
+        end
         else
-          begin
-            DestStream.Write(BlockHeader, SizeOf(BlockHeader));
-            if BlockLength > 0 then
-              DestStream.CopyFrom(SourceStream, BlockLength);
-          end;
-      end;
-    until ((BlockHeader[1] and $80) <> 0) or (SourceStream.Position >= SourceStream.Size);
+        begin
+          DestStream.WriteBuffer(BlockHeader, SizeOf(BlockHeader));
+          if BlockLength > 0 then
+            DestStream.CopyFrom(SourceStream, BlockLength);
+        end;
+      until IsLastBlock or (SourceStream.Position >= SourceStream.Size);
+    end;
 
     if SourceStream.Size > SourceStream.Position then
       DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
     Result := True;
   finally
+    MemoryStream.Free;
     SourceStream.Free;
     DestStream.Free;
+  end;
+
+  if not Result then
+  begin
+    if SameFile and FileExists(TargetWriteName) then
+      DeleteFile(TargetWriteName);
+    Exit;
+  end;
+
+  if SameFile then
+  begin
+    BackupFile := AFileName + '.~bak';
+    if FileExists(BackupFile) then
+      DeleteFile(BackupFile);
+    if not RenameFile(AFileName, BackupFile) then
+    begin
+      DeleteFile(TargetWriteName);
+      Result := False;
+      Exit;
+    end;
+    if RenameFile(TargetWriteName, AFileName) then
+      DeleteFile(BackupFile)
+    else
+    begin
+      RenameFile(BackupFile, AFileName);
+      DeleteFile(TargetWriteName);
+      Result := False;
+    end;
   end;
 end;
 
 function TFlacReader.isUpdateable: boolean;
 begin
-  Result := true;
+  Result := Assigned(fTags);
 end;
 
 initialization

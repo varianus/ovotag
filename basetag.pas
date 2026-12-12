@@ -394,19 +394,44 @@ end;
 
 function TTagReader.UpdateFile: boolean;
 var
-  SaveFile : string;
+  SaveFile, BackupFile: string;
 begin
-//  SaveFile:=  ExtractFileNameOnly(FileName) + '.~.'+ ExtractFileExt(FileName);
-  SaveFile:=  ChangeFileExt(FileName, '.~.'+ ExtractFileExt(FileName));
+  Result := False;
+  if (not isUpdateable) or (FFileName = '') or (not FileExists(FFileName)) then
+    Exit;
 
-  result := SaveToFile(SaveFile);
+  SaveFile := ChangeFileExt(FFileName, '.~.' + ExtractFileExt(FFileName));
+  BackupFile := FFileName + '.~bak';
 
-  if Result then
-    begin
-      result := DeleteFile(FileName);
-      result := RenameFile( SaveFile, FileName);
-    end;
+  Result := SaveToFile(SaveFile);
+  if not Result then
+  begin
+    if FileExists(SaveFile) then
+      DeleteFile(SaveFile);
+    Exit;
+  end;
 
+  if FileExists(BackupFile) then
+    DeleteFile(BackupFile);
+
+  if not RenameFile(FFileName, BackupFile) then
+  begin
+    DeleteFile(SaveFile);
+    Result := False;
+    Exit;
+  end;
+
+  if RenameFile(SaveFile, FFileName) then
+  begin
+    DeleteFile(BackupFile);
+    Result := True;
+  end
+  else
+  begin
+    RenameFile(BackupFile, FFileName);
+    DeleteFile(SaveFile);
+    Result := False;
+  end;
 end;
 
 function TTagReader.isUpdateable: boolean;

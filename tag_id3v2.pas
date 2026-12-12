@@ -182,8 +182,9 @@ begin
     HeadSize := 6;
 
   Result := 0;
-  for i := 0 to Count -1 do
-    Result := Result + Frames[i].Size + HeadSize;
+  for i := 0 to Count - 1 do
+    if Frames[i].Size > 0 then
+      Result := Result + Frames[i].Size + HeadSize;
 end;
 
 function TID3Tags.ImportFromID3V1(AStream: TStream): boolean;
@@ -525,7 +526,8 @@ begin
   tmpSize := 0;
 
   for i := 0 to Count - 1 do
-    tmpSize := tmpSize + Frames[i].Size + HeadSize;
+    if Frames[i].Size > 0 then
+      tmpSize := tmpSize + Frames[i].Size + HeadSize;
 
   if fPadding > 0 then
     inc(tmpSize, fPadding);
@@ -683,7 +685,9 @@ var
   DescBytes, CommentBytes: rawbytestring;
   HasBOM: boolean;
 begin
-  Result      := '';
+  Result := '';
+  if (fSize < 4) or (Length(Data) < 4) then
+    Exit;
   EncodingByte := byte(Data[1]);
   fLanguageID := copy(Data, 2, 3);
 
@@ -835,6 +839,8 @@ end;
 
 function TID3Frame.GetAsString: string;
 begin
+  if (fSize = 0) or (Length(Data) = 0) or (Length(ID) = 0) then
+    Exit('');
   case
     ID[1] of
     'T', 'W':
@@ -864,8 +870,8 @@ begin
     Inc(fSize, 1);
     SetLength(Data, fSize);
     Data[1] := #03;  // UTF-8
-    StrPCopy(@(Data[2]), xValue);
-    //    Data[fSize] := #00;
+    if Length(xValue) > 0 then
+      Move(xValue[1], Data[2], Length(xValue));
   end
   else
   begin
@@ -876,9 +882,8 @@ begin
     Data[2] := #$FF;
     Data[3] := #$FE;
 
-    Move(pbyte(wValue)^, pbyte(@Data[4])^, Length(wValue) * SizeOf(unicodechar));
-    //    Data[fSize - 1] := #00;
-    //    Data[fSize]     := #00;
+    if Length(wValue) > 0 then
+      Move(pbyte(wValue)^, pbyte(@Data[4])^, Length(wValue) * SizeOf(unicodechar));
   end;
 
 end;
@@ -958,7 +963,7 @@ begin
   FillByte(Data[1], HeaderInfo.DataSize + 1, 0);
   AStream.Read(Data[1], HeaderInfo.DataSize);
   ID := HeaderInfo.ID;
-
+  fFlags := 0;
   fSize  := HeaderInfo.DataSize;
   Result := True;
 end;

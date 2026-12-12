@@ -42,6 +42,7 @@ type
     procedure TestUpdateable;
     procedure TestSaveToFile;
     procedure TestUpdateFile;
+    procedure TestSaveSameFileDoesNotTruncate;
   end;
 
 
@@ -227,6 +228,56 @@ begin
     Writer.Free;
     if FileExists(WorkCopy) then DeleteFile(WorkCopy);
     if FileExists(StrayTmp) then DeleteFile(StrayTmp);
+  end;
+end;
+
+procedure TReaderTest.TestSaveSameFileDoesNotTruncate;
+var
+  Ext, WorkCopy, StrayTmp, BackupFile: string;
+  Writer, Reloaded: TTagReader;
+  Edited, ReadBack: TCommonTags;
+begin
+  Ext := ExtractFileExt(Tags.FileName);
+  WorkCopy := GetTempFileName('', 'ovotag_same_') + Ext;
+  StrayTmp := ChangeFileExt(WorkCopy, '.~.' + Ext);
+  BackupFile := WorkCopy + '.~bak';
+  Writer := nil;
+  Reloaded := nil;
+  try
+    CopyFileBytes(Tags.FileName, WorkCopy);
+    Writer := TTagReaderClass(Tags.ClassType).Create(WorkCopy);
+    AssertTrue(Writer.isUpdateable);
+
+    Edited := Writer.GetCommonTags;
+    Edited.Title := 'SameFile ° Title With Longer Text To Force Rewrite';
+    Edited.Artist := 'SameFile à Artist';
+    Edited.Album := 'SameFile è Album';
+    Edited.Year := '2028';
+    Edited.Genre := 'Electronic';
+    Edited.Comment := 'SameFile Comment ò';
+
+    Writer.SetCommonTags(Edited);
+    AssertTrue(Writer.SaveToFile(WorkCopy));
+    FreeAndNil(Writer);
+
+    AssertFalse(FileExists(StrayTmp));
+    AssertFalse(FileExists(BackupFile));
+
+    Reloaded := TTagReaderClass(Tags.ClassType).Create(WorkCopy);
+    ReadBack := Reloaded.GetCommonTags;
+    AssertEquals('SameFile ° Title With Longer Text To Force Rewrite', ReadBack.Title);
+    AssertEquals('SameFile à Artist', ReadBack.Artist);
+    AssertEquals('SameFile è Album', ReadBack.Album);
+    AssertEquals('2028', ReadBack.Year);
+    AssertEquals('Electronic', ReadBack.Genre);
+    AssertEquals('SameFile Comment ò', ReadBack.Comment);
+    AssertEquals(trunc(Tags.Duration / 1000), trunc(Reloaded.Duration / 1000));
+  finally
+    Reloaded.Free;
+    Writer.Free;
+    if FileExists(WorkCopy) then DeleteFile(WorkCopy);
+    if FileExists(StrayTmp) then DeleteFile(StrayTmp);
+    if FileExists(BackupFile) then DeleteFile(BackupFile);
   end;
 end;
 

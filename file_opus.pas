@@ -188,7 +188,7 @@ end;
 
 function TOpusReader.isUpdateable: boolean;
 begin
-  Result:=true;
+  Result := Assigned(fTags);
 end;
 
 function TOpusReader.FGetChannelMode: string;
@@ -406,15 +406,29 @@ var
   AudioLacing, AudioPayload: TBytes;
   AudioStartOffset: int64;
   NextSeqNo: cardinal;
+  SameFile: boolean;
+  TargetWriteName, BackupFile: Tfilename;
 begin
-  Result := inherited SaveToFile(AFileName);
+  Result := False;
+  if (not Assigned(fTags)) or (fileName = '') or (not FileExists(fileName)) then
+    Exit;
+
+  inherited SaveToFile(AFileName);
+  SameFile := ExpandFileName(AFileName) = ExpandFileName(fileName);
+  if SameFile then
+    TargetWriteName := ChangeFileExt(AFileName, '.~.' + ExtractFileExt(AFileName))
+  else
+    TargetWriteName := AFileName;
+
   SourceStream := TFileStream.Create(fileName, fmOpenRead or fmShareDenyNone);
-  DestStream := TFileStream.Create(AFileName, fmCreate or fmOpenReadWrite or
-    fmShareDenyNone);
+  DestStream := nil;
   try
     if not ExtractOpusHeaderPackets(SourceStream, Page0Header, Page0Lacing, Page0Payload,
       CommentPacket, AudioStartOffset) then
       Exit;
+
+    DestStream := TFileStream.Create(TargetWriteName, fmCreate or fmOpenReadWrite or
+      fmShareDenyNone);
 
     DestStream.WriteBuffer(Page0Header, SizeOf(Page0Header));
     if Length(Page0Lacing) > 0 then
@@ -443,20 +457,59 @@ begin
           DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
         Break;
       end;
-      AudioHdr.page_sequence_no := NextSeqNo;
-      Inc(NextSeqNo);
-      if Length(AudioPayload) > 0 then
-        WriteOpusOggPageWithCRC(DestStream, AudioHdr, AudioLacing, Length(AudioLacing),
-          @AudioPayload[0], Length(AudioPayload))
+      if AudioHdr.stream_serial_number = Page0Header.stream_serial_number then
+      begin
+        AudioHdr.page_sequence_no := NextSeqNo;
+        Inc(NextSeqNo);
+        if Length(AudioPayload) > 0 then
+          WriteOpusOggPageWithCRC(DestStream, AudioHdr, AudioLacing, Length(AudioLacing),
+            @AudioPayload[0], Length(AudioPayload))
+        else
+          WriteOpusOggPageWithCRC(DestStream, AudioHdr, AudioLacing, Length(AudioLacing),
+            nil, 0);
+      end
       else
-        WriteOpusOggPageWithCRC(DestStream, AudioHdr, AudioLacing, Length(AudioLacing),
-          nil, 0);
+      begin
+        DestStream.WriteBuffer(AudioHdr, SizeOf(AudioHdr));
+        if Length(AudioLacing) > 0 then
+          DestStream.WriteBuffer(AudioLacing[0], Length(AudioLacing));
+        if Length(AudioPayload) > 0 then
+          DestStream.WriteBuffer(AudioPayload[0], Length(AudioPayload));
+      end;
     end;
 
     Result := True;
   finally
     SourceStream.Free;
     DestStream.Free;
+  end;
+
+  if not Result then
+  begin
+    if SameFile and FileExists(TargetWriteName) then
+      DeleteFile(TargetWriteName);
+    Exit;
+  end;
+
+  if SameFile then
+  begin
+    BackupFile := AFileName + '.~bak';
+    if FileExists(BackupFile) then
+      DeleteFile(BackupFile);
+    if not RenameFile(AFileName, BackupFile) then
+    begin
+      DeleteFile(TargetWriteName);
+      Result := False;
+      Exit;
+    end;
+    if RenameFile(TargetWriteName, AFileName) then
+      DeleteFile(BackupFile)
+    else
+    begin
+      RenameFile(BackupFile, AFileName);
+      DeleteFile(TargetWriteName);
+      Result := False;
+    end;
   end;
 end;
 

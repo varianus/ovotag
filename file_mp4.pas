@@ -793,7 +793,7 @@ begin
             NewVal32 := NtoBE(DWord(int64(Off32) + Delta));
             Move(NewVal32, (Buf + Pos + 16 + k * 4)^, 4);
           end;
-          inc(k);
+          Inc(k);
         end;
       end;
     end
@@ -813,7 +813,7 @@ begin
             NewVal64 := NtoBE(QWord(int64(Off64) + Delta));
             Move(NewVal64, (Buf + Pos + 16 + k * 8)^, 8);
           end;
-          inc(k);
+          Inc(k);
         end;
       end;
     end
@@ -835,7 +835,7 @@ var
   IlstMem, NewMetaMem, NewUdtaMem, NewMoovMem: TMemoryStream;
   OldMoovEnd, Delta, RemainingAfter: int64;
   SameFile: boolean;
-  TargetWriteName: Tfilename;
+  TargetWriteName, BackupFile: Tfilename;
 begin
   Result := False;
   if (fKind <> skMp4) or (not Assigned(fTags)) then
@@ -845,11 +845,11 @@ begin
 
   SameFile := ExpandFileName(AFileName) = ExpandFileName(FileName);
   if SameFile then
-    TargetWriteName := ChangeFileExt(AFileName, '.tmp' + ExtractFileExt(AFileName))
+    TargetWriteName := ChangeFileExt(AFileName, '.~.' + ExtractFileExt(AFileName))
   else
     TargetWriteName := AFileName;
 
-  SourceStream := TBaseStreamReader.Create(FileName, fmOpenRead or fmShareDenyNone);
+  SourceStream := nil;
   AtomList := nil;
   IlstMem := nil;
   NewMetaMem := nil;
@@ -857,43 +857,48 @@ begin
   NewMoovMem := nil;
   DestStream := nil;
   try
-    AtomList := TMP4AtomList.Create(SourceStream);
-    MoovAtom := AtomList.Find('moov', EmptyAtom, EmptyAtom, EmptyAtom);
-    if not Assigned(MoovAtom) then
-      Exit;
+    try
+      SourceStream := TBaseStreamReader.Create(FileName, fmOpenRead or fmShareDenyNone);
+      AtomList := TMP4AtomList.Create(SourceStream);
+      MoovAtom := AtomList.Find('moov', EmptyAtom, EmptyAtom, EmptyAtom);
+      if not Assigned(MoovAtom) then
+        Exit;
 
-    UdtaAtom := MoovAtom.Find('udta', EmptyAtom, EmptyAtom, EmptyAtom);
-    if Assigned(UdtaAtom) then
-      MetaAtom := UdtaAtom.Find('meta', EmptyAtom, EmptyAtom, EmptyAtom)
-    else
-      MetaAtom := nil;
+      UdtaAtom := MoovAtom.Find('udta', EmptyAtom, EmptyAtom, EmptyAtom);
+      if Assigned(UdtaAtom) then
+        MetaAtom := UdtaAtom.Find('meta', EmptyAtom, EmptyAtom, EmptyAtom)
+      else
+        MetaAtom := nil;
 
-    IlstMem := TMemoryStream.Create;
-    fTags.WriteToStream(IlstMem);
+      IlstMem := TMemoryStream.Create;
+      fTags.WriteToStream(IlstMem);
 
-    NewMetaMem := BuildNewMetaAtom(SourceStream, MetaAtom, IlstMem);
-    NewUdtaMem := BuildNewUdtaAtom(SourceStream, UdtaAtom, NewMetaMem);
-    NewMoovMem := BuildNewMoovAtom(SourceStream, MoovAtom, NewUdtaMem);
+      NewMetaMem := BuildNewMetaAtom(SourceStream, MetaAtom, IlstMem);
+      NewUdtaMem := BuildNewUdtaAtom(SourceStream, UdtaAtom, NewMetaMem);
+      NewMoovMem := BuildNewMoovAtom(SourceStream, MoovAtom, NewUdtaMem);
 
-    OldMoovEnd := MoovAtom.Offset + MoovAtom.AtomLength;
-    Delta := int64(NewMoovMem.Size) - MoovAtom.AtomLength;
-    if Delta <> 0 then
-      PatchChunkOffsetsInRange(PByte(NewMoovMem.Memory), 0, NewMoovMem.Size, OldMoovEnd, Delta);
+      OldMoovEnd := MoovAtom.Offset + MoovAtom.AtomLength;
+      Delta := int64(NewMoovMem.Size) - MoovAtom.AtomLength;
+      if Delta <> 0 then
+        PatchChunkOffsetsInRange(PByte(NewMoovMem.Memory), 0, NewMoovMem.Size, OldMoovEnd, Delta);
 
-    DestStream := TBaseStreamReader.Create(TargetWriteName, fmCreate or fmOpenReadWrite or fmShareDenyNone);
-    SourceStream.Seek(0, soFromBeginning);
-    if MoovAtom.Offset > 0 then
-      DestStream.CopyFrom(SourceStream, MoovAtom.Offset);
+      DestStream := TBaseStreamReader.Create(TargetWriteName, fmCreate or fmOpenReadWrite or fmShareDenyNone);
+      SourceStream.Seek(0, soFromBeginning);
+      if MoovAtom.Offset > 0 then
+        DestStream.CopyFrom(SourceStream, MoovAtom.Offset);
 
-    NewMoovMem.Position := 0;
-    DestStream.CopyFrom(NewMoovMem, NewMoovMem.Size);
+      NewMoovMem.Position := 0;
+      DestStream.CopyFrom(NewMoovMem, NewMoovMem.Size);
 
-    SourceStream.Seek(OldMoovEnd, soFromBeginning);
-    RemainingAfter := SourceStream.Size - OldMoovEnd;
-    if RemainingAfter > 0 then
-      DestStream.CopyFrom(SourceStream, RemainingAfter);
+      SourceStream.Seek(OldMoovEnd, soFromBeginning);
+      RemainingAfter := SourceStream.Size - OldMoovEnd;
+      if RemainingAfter > 0 then
+        DestStream.CopyFrom(SourceStream, RemainingAfter);
 
-    Result := True;
+      Result := True;
+    except
+      Result := False;
+    end;
   finally
     FreeAndNil(NewMoovMem);
     FreeAndNil(NewUdtaMem);
@@ -904,12 +909,29 @@ begin
     FreeAndNil(DestStream);
   end;
 
-  if Result and SameFile then
+  if not Result then
   begin
-    if DeleteFile(AFileName) then
-      Result := RenameFile(TargetWriteName, AFileName)
+    if SameFile and FileExists(TargetWriteName) then
+      DeleteFile(TargetWriteName);
+    Exit;
+  end;
+
+  if SameFile then
+  begin
+    BackupFile := AFileName + '.~bak';
+    if FileExists(BackupFile) then
+      DeleteFile(BackupFile);
+    if not RenameFile(AFileName, BackupFile) then
+    begin
+      DeleteFile(TargetWriteName);
+      Result := False;
+      Exit;
+    end;
+    if RenameFile(TargetWriteName, AFileName) then
+      DeleteFile(BackupFile)
     else
     begin
+      RenameFile(BackupFile, AFileName);
       DeleteFile(TargetWriteName);
       Result := False;
     end;

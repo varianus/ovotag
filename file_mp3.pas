@@ -468,13 +468,16 @@ function TMP3Reader.SaveToFile(AFileName: Tfilename): boolean;
 var
   SourceStream: TBufferedFileStream;
   DestStream: TBufferedFileStream;
-  fOldSize: integer;
+  fOldSize: int64;
   wHeader : TID3Header;
   RealSize: DWord;
   SameFile: boolean;
-  TargetWriteName: Tfilename;
+  TargetWriteName, BackupFile: Tfilename;
 begin
-  Result := True;
+  Result := False;
+  if (not Assigned(fTags)) or (FileName = '') or (not FileExists(FileName)) then
+    Exit;
+
   inherited SaveToFile(AFilename);
   SameFile := ExpandFileName(AFileName) = ExpandFileName(FileName);
 
@@ -483,10 +486,15 @@ begin
     SourceStream := TBufferedFileStream.Create(FileName, fmOpenReadWrite or fmShareDenyNone);
     try
       fOldSize := 0;
+      FillChar(wHeader, SizeOf(wHeader), 0);
       if SourceStream.Size >= SizeOf(wHeader) then
         SourceStream.Read(wheader, SizeOf(wheader));
       if wheader.Marker = ID3_HEADER_MARKER then
+      begin
         fOldSize := SyncSafe_Decode(wheader.size) + SizeOf(wHeader);
+        if fOldSize > SourceStream.Size then
+          fOldSize := SourceStream.Size;
+      end;
 
       RealSize := fTags.RealSize;
       if (fOldSize >= SizeOf(wHeader)) and (DWord(fOldSize - SizeOf(wHeader)) >= RealSize) then
@@ -495,6 +503,7 @@ begin
         fTags.Padding := (fOldSize - SizeOf(wHeader)) - RealSize;
         SourceStream.Seek(0, soFromBeginning);
         fTags.WriteToStream(SourceStream);
+        Result := True;
         Exit;
       end;
     finally
@@ -513,7 +522,11 @@ begin
     if SourceStream.Size >= SizeOf(wHeader) then
       SourceStream.Read(wheader, SizeOf(wheader));
     if wheader.Marker = ID3_HEADER_MARKER then
+    begin
       fOldSize := SyncSafe_Decode(wheader.size) + SizeOf(wHeader);
+      if fOldSize > SourceStream.Size then
+        fOldSize := SourceStream.Size;
+    end;
 
     RealSize := fTags.RealSize;
     try
@@ -524,7 +537,9 @@ begin
         fTags.Padding := -1;
       SourceStream.Seek(fOldSize, soFromBeginning);
       fTags.WriteToStream(DestStream);
-      DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
+      if SourceStream.Size > SourceStream.Position then
+        DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
+      Result := True;
     except
       Result := False;
     end;
@@ -533,12 +548,29 @@ begin
     SourceStream.Free;
   end;
 
-  if Result and SameFile then
+  if not Result then
   begin
-    if DeleteFile(FileName) then
-      Result := RenameFile(TargetWriteName, FileName)
+    if SameFile and FileExists(TargetWriteName) then
+      DeleteFile(TargetWriteName);
+    Exit;
+  end;
+
+  if SameFile then
+  begin
+    BackupFile := FileName + '.~bak';
+    if FileExists(BackupFile) then
+      DeleteFile(BackupFile);
+    if not RenameFile(FileName, BackupFile) then
+    begin
+      DeleteFile(TargetWriteName);
+      Result := False;
+      Exit;
+    end;
+    if RenameFile(TargetWriteName, FileName) then
+      DeleteFile(BackupFile)
     else
     begin
+      RenameFile(BackupFile, FileName);
       DeleteFile(TargetWriteName);
       Result := False;
     end;

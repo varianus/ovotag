@@ -5,7 +5,7 @@ unit testmp3_v24;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testutils, testregistry, testdecorator, testreader, basetag, file_mp3, tag_id3v2;
+  Classes, SysUtils, fpcunit, testutils, testregistry, testdecorator, testreader, basetag, file_mp3, tag_id3v2, CommonFunctions;
 
 type
 
@@ -25,6 +25,7 @@ type
     procedure TestBitRate;
     procedure TestChannelMode;
     procedure TestSampling;
+    procedure TestClearedFramesAndSizeSync;
   end;
 
 
@@ -92,6 +93,73 @@ end;
 procedure TMp3Testv24.TestChannelMode;
 begin
   AssertEquals('Stereo', Tags.MediaProperty.ChannelMode);
+end;
+
+procedure TMp3Testv24.TestClearedFramesAndSizeSync;
+var
+  WorkCopy, StrayTmp, BackupFile: string;
+  Src, Dst: TFileStream;
+  Writer, Reloaded: TMP3Reader;
+  Edited, ReadBack: TCommonTags;
+  Header: TID3Header;
+  AudioSync: array[0..1] of byte;
+  TagEndPos: int64;
+begin
+  WorkCopy := GetTempFileName('', 'ovotag_mp3clr_') + '.mp3';
+  StrayTmp := ChangeFileExt(WorkCopy, '.~..mp3');
+  BackupFile := WorkCopy + '.~bak';
+  Writer := nil;
+  Reloaded := nil;
+  try
+    Src := TFileStream.Create(TEST_PATH + 'sample-mp3-v2.4.mp3', fmOpenRead or fmShareDenyNone);
+    try
+      Dst := TFileStream.Create(WorkCopy, fmCreate or fmOpenReadWrite or fmShareDenyNone);
+      try
+        Dst.CopyFrom(Src, Src.Size);
+      finally
+        Dst.Free;
+      end;
+    finally
+      Src.Free;
+    end;
+
+    Writer := TMP3Reader.Create(WorkCopy);
+    Edited := Writer.GetCommonTags;
+    Edited.Title := StringOfChar('X', 2500); // exceed any existing padding to force full rebuild
+    Edited.Album := '';
+    Edited.AlbumArtist := '';
+    Edited.Comment := '';
+    Writer.SetCommonTags(Edited);
+    AssertTrue(Writer.SaveToFile(WorkCopy));
+    FreeAndNil(Writer);
+
+    Src := TFileStream.Create(WorkCopy, fmOpenRead or fmShareDenyNone);
+    try
+      Src.ReadBuffer(Header, SizeOf(Header));
+      AssertEquals(ID3_HEADER_MARKER, Header.Marker);
+      TagEndPos := SizeOf(Header) + SyncSafe_Decode(Header.size);
+      Src.Seek(TagEndPos, soFromBeginning);
+      Src.ReadBuffer(AudioSync[0], 2);
+      // Must land cleanly on the MPEG sync word ($FF $Ex/$Fx), not 10 bytes per cleared frame into it
+      AssertEquals($FF, AudioSync[0]);
+      AssertTrue((AudioSync[1] and $E0) = $E0);
+    finally
+      Src.Free;
+    end;
+
+    Reloaded := TMP3Reader.Create(WorkCopy);
+    ReadBack := Reloaded.GetCommonTags;
+    AssertEquals(StringOfChar('X', 2500), ReadBack.Title);
+    AssertEquals(44100, Reloaded.MediaProperty.Sampling);
+    AssertEquals(64, Reloaded.MediaProperty.BitRate);
+    AssertEquals(4, trunc(Reloaded.Duration / 1000));
+  finally
+    Reloaded.Free;
+    Writer.Free;
+    if FileExists(WorkCopy) then DeleteFile(WorkCopy);
+    if FileExists(StrayTmp) then DeleteFile(StrayTmp);
+    if FileExists(BackupFile) then DeleteFile(BackupFile);
+  end;
 end;
 
 initialization

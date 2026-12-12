@@ -48,7 +48,7 @@ type
 
 implementation
 
-uses tag_id3v2;
+uses tag_id3v2, CommonFunctions;
 
 type
   { Real structure of Monkey's Audio header }
@@ -122,7 +122,7 @@ end;
 
 function TMonkeyReader.isUpdateable: boolean;
 begin
-  Result := True;
+  Result := Assigned(fTags);
 end;
 
 function TMonkeyReader.LoadFromFile(AFileName: Tfilename): boolean;
@@ -226,52 +226,121 @@ var
   SourceStream: TBaseStreamReader;
   DestStream: TBaseStreamReader;
   v1rec: TID3V1Record;
-  offset: cardinal;
+  offset, OldID3Size: int64;
   header: TAPEHeader;
+  wHeader: TID3Header;
+  SameFile: boolean;
+  TargetWriteName, BackupFile: Tfilename;
 begin
-  Result := inherited SaveToFile(AFileName);
+  Result := False;
+  if (not Assigned(fTags)) or (FileName = '') or (not FileExists(FileName)) then
+    Exit;
 
-  SourceStream := TBaseStreamReader.Create(FileName, fmOpenRead or fmShareDenyNone);
-  DestStream := TBaseStreamReader.Create(AFileName, fmCreate or fmOpenReadWrite or fmShareDenyNone);
+  inherited SaveToFile(AFileName);
+  SameFile := ExpandFileName(AFileName) = ExpandFileName(FileName);
+  if SameFile then
+    TargetWriteName := ChangeFileExt(AFileName, '.~.' + ExtractFileExt(AFileName))
+  else
+    TargetWriteName := AFileName;
 
+  SourceStream := nil;
+  DestStream := nil;
   try
-    Offset := 0;
-    if SourceStream.Size >= SizeOf(TID3V1Record) then
-    begin
-      SourceStream.Seek(SourceStream.Size - SizeOf(TID3V1Record), soFromBeginning);
-      SourceStream.Read(V1Rec, SizeOf(TID3V1Record));
-      if V1Rec.Header = 'TAG' then
-        Offset := SizeOf(V1Rec);
-    end;
+    try
+      SourceStream := TBaseStreamReader.Create(FileName, fmOpenRead or fmShareDenyNone);
+      DestStream := TBaseStreamReader.Create(TargetWriteName, fmCreate or fmOpenReadWrite or fmShareDenyNone);
 
-    if SourceStream.Size >= SizeOf(TAPEHeader) + offset then
-    begin
-      SourceStream.Seek(SourceStream.Size - SizeOf(TAPEHeader) - offset, soFromBeginning);
-      SourceStream.Read(Header, sizeof(TAPEHeader));
-
-      if (string(Header.Marker) = APE_IDENTIFIER) and
-         (SourceStream.Size >= int64(header.TagSize) + offset) then
+      if fTags is TID3Tags then
       begin
-        Offset := offset + header.TagSize;
-        if SourceStream.Size >= SizeOf(Header) + offset then
+        OldID3Size := 0;
+        FillChar(wHeader, SizeOf(wHeader), 0);
+        if SourceStream.Size >= SizeOf(wHeader) then
+          SourceStream.ReadBuffer(wHeader, SizeOf(wHeader));
+        if wHeader.Marker = ID3_HEADER_MARKER then
         begin
-          SourceStream.Seek(SourceStream.Size - SizeOf(Header) - offset, soFromBeginning);
-          SourceStream.Read(Header, sizeof(Header));
-          if string(Header.Marker) = APE_IDENTIFIER then
-            Offset := offset + sizeof(Header);
+          OldID3Size := SyncSafe_Decode(wHeader.size) + SizeOf(wHeader);
+          if OldID3Size > SourceStream.Size then
+            OldID3Size := SourceStream.Size;
         end;
-      end;
-    end;
+        TID3Tags(fTags).Padding := -1;
+        fTags.WriteToStream(DestStream);
+        SourceStream.Seek(OldID3Size, soFromBeginning);
+        if SourceStream.Size > SourceStream.Position then
+          DestStream.CopyFrom(SourceStream, SourceStream.Size - SourceStream.Position);
+      end
+      else
+      begin
+        offset := 0;
+        if SourceStream.Size >= SizeOf(TID3V1Record) then
+        begin
+          SourceStream.Seek(SourceStream.Size - SizeOf(TID3V1Record), soFromBeginning);
+          SourceStream.ReadBuffer(v1rec, SizeOf(TID3V1Record));
+          if v1rec.Header = 'TAG' then
+            offset := SizeOf(v1rec);
+        end;
 
-    SourceStream.Position := 0;
-    DestStream.CopyFrom(SourceStream, SourceStream.Size - offset);
-    Tags.WriteToStream(DestStream);
-    Result := True;
+        if SourceStream.Size >= SizeOf(TAPEHeader) + offset then
+        begin
+          SourceStream.Seek(SourceStream.Size - SizeOf(TAPEHeader) - offset, soFromBeginning);
+          SourceStream.ReadBuffer(header, SizeOf(TAPEHeader));
+
+          if (string(header.Marker) = APE_IDENTIFIER) and
+             (header.TagSize >= SizeOf(header)) and
+             (SourceStream.Size >= int64(header.TagSize) + offset) then
+          begin
+            offset := offset + int64(header.TagSize);
+            if SourceStream.Size >= SizeOf(header) + offset then
+            begin
+              SourceStream.Seek(SourceStream.Size - SizeOf(header) - offset, soFromBeginning);
+              SourceStream.ReadBuffer(header, SizeOf(header));
+              if string(header.Marker) = APE_IDENTIFIER then
+                offset := offset + SizeOf(header);
+            end;
+          end;
+        end;
+
+        SourceStream.Position := 0;
+        if SourceStream.Size > offset then
+          DestStream.CopyFrom(SourceStream, SourceStream.Size - offset);
+        fTags.WriteToStream(DestStream);
+      end;
+
+      Result := True;
+    except
+      Result := False;
+    end;
   finally
     SourceStream.Free;
     DestStream.Free;
   end;
 
+  if not Result then
+  begin
+    if SameFile and FileExists(TargetWriteName) then
+      DeleteFile(TargetWriteName);
+    Exit;
+  end;
+
+  if SameFile then
+  begin
+    BackupFile := AFileName + '.~bak';
+    if FileExists(BackupFile) then
+      DeleteFile(BackupFile);
+    if not RenameFile(AFileName, BackupFile) then
+    begin
+      DeleteFile(TargetWriteName);
+      Result := False;
+      Exit;
+    end;
+    if RenameFile(TargetWriteName, AFileName) then
+      DeleteFile(BackupFile)
+    else
+    begin
+      RenameFile(BackupFile, AFileName);
+      DeleteFile(TargetWriteName);
+      Result := False;
+    end;
+  end;
 end;
 
 initialization
