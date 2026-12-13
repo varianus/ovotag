@@ -32,6 +32,8 @@ type
   end;
 
   TReaderTest = class(TAudioFileTest)
+  protected
+    function CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean; virtual;
   published
     procedure TestTitle;
     procedure TestArtist;
@@ -43,6 +45,8 @@ type
     procedure TestSaveToFile;
     procedure TestUpdateFile;
     procedure TestSaveSameFileDoesNotTruncate;
+    procedure TestLazyImageLoadAndPreservation;
+    procedure TestUnusedTagPreservation;
   end;
 
 
@@ -276,6 +280,138 @@ begin
     Reloaded.Free;
     Writer.Free;
     if FileExists(WorkCopy) then DeleteFile(WorkCopy);
+    if FileExists(StrayTmp) then DeleteFile(StrayTmp);
+    if FileExists(BackupFile) then DeleteFile(BackupFile);
+  end;
+end;
+
+function TReaderTest.CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean;
+begin
+  Result := False;
+  UnusedKey := '';
+  UnusedVal := '';
+end;
+
+procedure TReaderTest.TestLazyImageLoadAndPreservation;
+var
+  Ext, WorkCopy, StrayTmp, BackupFile, OrigMime: string;
+  OrigImgBytes, NewImgBytes: array of byte;
+  OrigSize: int64;
+  i: integer;
+  Writer, Reloaded: TTagReader;
+  Edited: TCommonTags;
+begin
+  if Tags.Tags.ImageCount = 0 then
+    Exit;
+
+  AssertTrue(Tags.GetCommonTags.HasImage);
+  OrigMime := Tags.Tags.Images[0].MIMEType;
+  AssertTrue(OrigMime <> '');
+  OrigSize := Tags.Tags.Images[0].Image.Size;
+  AssertTrue(OrigSize > 0);
+  SetLength(OrigImgBytes, OrigSize);
+  Tags.Tags.Images[0].Image.Position := 0;
+  Tags.Tags.Images[0].Image.ReadBuffer(OrigImgBytes[0], OrigSize);
+
+  Ext := ExtractFileExt(Tags.FileName);
+  WorkCopy := GetTempFileName('', 'ovotag_img_') + Ext;
+  StrayTmp := ChangeFileExt(WorkCopy, '.~.' + Ext);
+  BackupFile := WorkCopy + '.~bak';
+  Writer := nil;
+  Reloaded := nil;
+  try
+    CopyFileBytes(Tags.FileName, WorkCopy);
+    Writer := TTagReaderClass(Tags.ClassType).Create(WorkCopy);
+    AssertTrue(Writer.isUpdateable);
+    AssertEquals(Tags.Tags.ImageCount, Writer.Tags.ImageCount);
+
+    // Do NOT access Writer.Tags.Images[0] before updating, so lazy-loaded artwork must still be preserved
+    Edited := Writer.GetCommonTags;
+    AssertTrue(Edited.HasImage);
+    Edited.Title := 'Artwork Preserved ° Title';
+    Writer.SetCommonTags(Edited);
+    AssertTrue(Writer.UpdateFile);
+    FreeAndNil(Writer);
+
+    Reloaded := TTagReaderClass(Tags.ClassType).Create(WorkCopy);
+    AssertTrue(Reloaded.GetCommonTags.HasImage);
+    AssertEquals(Tags.Tags.ImageCount, Reloaded.Tags.ImageCount);
+    AssertEquals(OrigMime, Reloaded.Tags.Images[0].MIMEType);
+    AssertEquals(OrigSize, Reloaded.Tags.Images[0].Image.Size);
+    SetLength(NewImgBytes, OrigSize);
+    Reloaded.Tags.Images[0].Image.Position := 0;
+    Reloaded.Tags.Images[0].Image.ReadBuffer(NewImgBytes[0], OrigSize);
+    for i := 0 to High(OrigImgBytes) do
+      AssertEquals(OrigImgBytes[i], NewImgBytes[i]);
+  finally
+    Reloaded.Free;
+    Writer.Free;
+    if FileExists(WorkCopy) then DeleteFile(WorkCopy);
+    if FileExists(StrayTmp) then DeleteFile(StrayTmp);
+    if FileExists(BackupFile) then DeleteFile(BackupFile);
+  end;
+end;
+
+procedure TReaderTest.TestUnusedTagPreservation;
+var
+  Ext, WorkCopy, OutCopy, StrayTmp, BackupFile, UnusedKey, UnusedVal: string;
+  Writer, Reloaded, Reloaded2: TTagReader;
+  Edited, ReadBack: TCommonTags;
+  OrigFrameCount, i: integer;
+  F: TFrameElement;
+begin
+  Ext := ExtractFileExt(Tags.FileName);
+  WorkCopy := GetTempFileName('', 'ovotag_unsrc_') + Ext;
+  OutCopy := GetTempFileName('', 'ovotag_unout_') + Ext;
+  StrayTmp := ChangeFileExt(OutCopy, '.~.' + Ext);
+  BackupFile := OutCopy + '.~bak';
+  Writer := nil;
+  Reloaded := nil;
+  Reloaded2 := nil;
+  try
+    CopyFileBytes(Tags.FileName, WorkCopy);
+    Writer := TTagReaderClass(Tags.ClassType).Create(WorkCopy);
+    AssertTrue(Writer.isUpdateable);
+    OrigFrameCount := Writer.Tags.Count;
+
+    AssertTrue(CreateUnusedTag(Writer.Tags, UnusedKey, UnusedVal));
+    Edited := Writer.GetCommonTags;
+    Edited.Title := 'Unused Tag ° Preserved';
+    Writer.SetCommonTags(Edited);
+    AssertTrue(Writer.SaveToFile(OutCopy));
+    FreeAndNil(Writer);
+
+    Reloaded := TTagReaderClass(Tags.ClassType).Create(OutCopy);
+    ReadBack := Reloaded.GetCommonTags;
+    AssertEquals('Unused Tag ° Preserved', ReadBack.Title);
+    AssertTrue(Reloaded.Tags.Count >= OrigFrameCount + 1);
+    F := Reloaded.Tags.FramesByID[UnusedKey];
+    AssertTrue(Assigned(F));
+    AssertEquals(UnusedVal, F.AsString);
+
+    // Every non-image original frame ID should still be present after save
+    for i := 0 to Tags.Tags.Count - 1 do
+      if (Tags.Tags.Frames[i].ID <> 'gnre') and (Tags.Tags.Frames[i].ID <> #169 + 'trk') then
+        AssertTrue('Missing frame ID ' + Tags.Tags.Frames[i].ID,
+          Assigned(Reloaded.Tags.FramesByID[Tags.Tags.Frames[i].ID]));
+
+    // Second in-place update must also retain the unused frame
+    ReadBack.Title := 'Unused Tag ° Preserved 2';
+    Reloaded.SetCommonTags(ReadBack);
+    AssertTrue(Reloaded.UpdateFile);
+    FreeAndNil(Reloaded);
+
+    Reloaded2 := TTagReaderClass(Tags.ClassType).Create(OutCopy);
+    AssertEquals('Unused Tag ° Preserved 2', Reloaded2.GetCommonTags.Title);
+    F := Reloaded2.Tags.FramesByID[UnusedKey];
+    AssertTrue(Assigned(F));
+    AssertEquals(UnusedVal, F.AsString);
+  finally
+    Reloaded2.Free;
+    Reloaded.Free;
+    Writer.Free;
+    if FileExists(WorkCopy) then DeleteFile(WorkCopy);
+    if FileExists(OutCopy) then DeleteFile(OutCopy);
     if FileExists(StrayTmp) then DeleteFile(StrayTmp);
     if FileExists(BackupFile) then DeleteFile(BackupFile);
   end;

@@ -5,7 +5,7 @@ unit testWma;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testutils, testregistry, testdecorator, testreader, basetag, file_wma;
+  Classes, SysUtils, fpcunit, testutils, testregistry, testdecorator, testreader, basetag, file_wma, tag_wma;
 
 type
 
@@ -17,6 +17,8 @@ type
   end;
 
   TWmaTest = class(TReaderTest)
+  protected
+    function CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean; override;
   published
     procedure TestFilePropertiesSizeAfterSave;
   end;
@@ -35,6 +37,14 @@ begin
 end;
 
 { TWmaTest }
+
+function TWmaTest.CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean;
+begin
+  UnusedKey := 'WM/CUSTOM_UNUSED_TAG';
+  UnusedVal := 'KeepMeWma123';
+  ATags.SetFrameValue(UnusedKey, UnusedVal, TWMAFrame);
+  Result := True;
+end;
 
 procedure TWmaTest.TestFilePropertiesSizeAfterSave;
 const

@@ -20,6 +20,8 @@ type
   { TMp3Testv23 }
 
   TMp3Testv23 = class(TReaderTest)
+  protected
+    function CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean; override;
   published
     procedure TestExtraComment;
   end;
@@ -36,6 +38,14 @@ end;
 function TMp3TestSetupv23.GetClass: TTagReaderClass;
 begin
   Result := TMP3Reader;
+end;
+
+function TMp3Testv23.CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean;
+begin
+  UnusedKey := 'TPUB';
+  UnusedVal := 'OvoTag Unused Publisher v23';
+  ATags.SetFrameValue(UnusedKey, UnusedVal, TID3Frame);
+  Result := True;
 end;
 
 procedure TMp3Testv23.TestExtraComment;

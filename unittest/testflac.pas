@@ -5,7 +5,7 @@ unit testflac;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testutils, testregistry, testdecorator, testreader, basetag, file_flac;
+  Classes, SysUtils, fpcunit, testutils, testregistry, testdecorator, testreader, basetag, file_flac, tag_Vorbis;
 
 type
 
@@ -18,6 +18,8 @@ type
   end;
 
   TFlacTest = class(TReaderTest)
+  protected
+    function CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean; override;
   published
     procedure TestUntaggedFlacSaveAndReload;
   end;
@@ -36,6 +38,14 @@ begin
 end;
 
 { TFlacTest }
+
+function TFlacTest.CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean;
+begin
+  UnusedKey := 'CUSTOM_UNUSED_TAG';
+  UnusedVal := 'KeepMeFlac123';
+  ATags.SetFrameValue(UnusedKey, UnusedVal, TVorbisFrame);
+  Result := True;
+end;
 
 procedure TFlacTest.TestUntaggedFlacSaveAndReload;
 const

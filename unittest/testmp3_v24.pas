@@ -20,6 +20,8 @@ type
   { TMp3Testv24 }
 
   TMp3Testv24 = class(TReaderTest)
+  protected
+    function CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean; override;
   published
     procedure TestExtraComment;
     procedure TestBitRate;
@@ -44,6 +46,14 @@ begin
 end;
 
 { TMp3Testv24 }
+
+function TMp3Testv24.CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean;
+begin
+  UnusedKey := 'TPUB';
+  UnusedVal := 'OvoTag Unused Publisher v24';
+  ATags.SetFrameValue(UnusedKey, UnusedVal, TID3Frame);
+  Result := True;
+end;
 
 procedure TMp3Testv24.TestExtraComment;
 var

@@ -17,6 +17,8 @@ type
   end;
 
   TMonkeyTest = class(TReaderTest)
+  protected
+    function CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean; override;
   published
     procedure TestId3v2TaggedMonkeySave;
   end;
@@ -35,6 +37,14 @@ begin
 end;
 
 { TMonkeyTest }
+
+function TMonkeyTest.CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean;
+begin
+  UnusedKey := 'CUSTOM_UNUSED_TAG';
+  UnusedVal := 'KeepMeApe123';
+  ATags.SetFrameValue(UnusedKey, UnusedVal, TAPEFrame);
+  Result := True;
+end;
 
 procedure TMonkeyTest.TestId3v2TaggedMonkeySave;
 var

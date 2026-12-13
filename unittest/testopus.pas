@@ -5,7 +5,7 @@ unit testOpus;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testutils, testregistry, testdecorator, testreader, basetag, file_Opus;
+  Classes, SysUtils, fpcunit, testutils, testregistry, testdecorator, testreader, basetag, file_Opus, tag_Vorbis;
 
 type
 
@@ -17,6 +17,8 @@ type
   end;
 
   TOpusTest = class(TReaderTest)
+  protected
+    function CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean; override;
   end;
 
 
@@ -30,6 +32,14 @@ end;
 function TOpusTestSetup.GetClass: TTagReaderClass;
 begin
   Result := TOpusReader;
+end;
+
+function TOpusTest.CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean;
+begin
+  UnusedKey := 'CUSTOM_UNUSED_TAG';
+  UnusedVal := 'KeepMeOpus123';
+  ATags.SetFrameValue(UnusedKey, UnusedVal, TVorbisFrame);
+  Result := True;
 end;
 
 initialization

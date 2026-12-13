@@ -5,7 +5,7 @@ unit testMp4;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testutils, testregistry, testdecorator, testreader, basetag, file_Mp4;
+  Classes, SysUtils, fpcunit, testutils, testregistry, testdecorator, testreader, basetag, file_Mp4, tag_MP4;
 
 type
 
@@ -17,9 +17,12 @@ type
   end;
 
   TMp4Test = class(TReaderTest)
+  protected
+    function CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean; override;
   published
     procedure TestSaveAndRoundtrip;
     procedure TestFastStartChunkOffsetShift;
+    procedure TestForTagReadingMatchesFullScan;
   end;
 
 
@@ -33,6 +36,14 @@ end;
 function TMp4TestSetup.GetClass: TTagReaderClass;
 begin
   Result := TMp4Reader;
+end;
+
+function TMp4Test.CreateUnusedTag(ATags: TTags; out UnusedKey, UnusedVal: string): boolean;
+begin
+  UnusedKey := #169 + 'too';
+  UnusedVal := 'OvoTag Unused Encoder Tool';
+  ATags.SetFrameValue(UnusedKey, UnusedVal, TMp4Frame);
+  Result := True;
 end;
 
 procedure TMp4Test.TestSaveAndRoundtrip;
@@ -192,6 +203,39 @@ begin
     SrcStream.Free;
     if FileExists(FastStartFile) then DeleteFile(FastStartFile);
     if FileExists(UpdatedFile) then DeleteFile(UpdatedFile);
+  end;
+end;
+
+procedure TMp4Test.TestForTagReadingMatchesFullScan;
+var
+  FS: TFileStream;
+  FullAtoms: TMP4AtomList;
+  FullIlst: TMp4Atom;
+  FullTags: TMp4Tags;
+  i: integer;
+begin
+  FS := TFileStream.Create(TEST_PATH + 'sample-m4a.m4a', fmOpenRead or fmShareDenyNone);
+  FullAtoms := nil;
+  FullTags := nil;
+  try
+    FullAtoms := TMP4AtomList.Create(FS, False);
+    FullIlst := FullAtoms.Find('moov', 'udta', 'meta', 'ilst');
+    AssertTrue(Assigned(FullIlst));
+    FullTags := TMp4Tags.Create;
+    FullTags.SourceFileName := TEST_PATH + 'sample-m4a.m4a';
+    AssertTrue(FullTags.ReadFromStream(FS, FullIlst));
+
+    AssertEquals(FullTags.Count, Tags.Tags.Count);
+    AssertEquals(FullTags.ImageCount, Tags.Tags.ImageCount);
+    for i := 0 to FullTags.Count - 1 do
+    begin
+      AssertEquals(FullTags.Frames[i].ID, Tags.Tags.Frames[i].ID);
+      AssertEquals(FullTags.Frames[i].AsString, Tags.Tags.Frames[i].AsString);
+    end;
+  finally
+    FullTags.Free;
+    FullAtoms.Free;
+    FS.Free;
   end;
 end;
 
