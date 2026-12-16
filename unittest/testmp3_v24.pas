@@ -5,7 +5,7 @@ unit testmp3_v24;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testutils, testregistry, testdecorator, testreader, basetag, file_mp3, tag_id3v2, CommonFunctions;
+  Classes, SysUtils, zstream, fpcunit, testutils, testregistry, testdecorator, testreader, basetag, file_mp3, tag_id3v2, CommonFunctions;
 
 type
 
@@ -28,6 +28,7 @@ type
     procedure TestChannelMode;
     procedure TestSampling;
     procedure TestClearedFramesAndSizeSync;
+    procedure TestCompressedAndUnsyncFrames;
   end;
 
 
@@ -169,6 +170,149 @@ begin
     if FileExists(WorkCopy) then DeleteFile(WorkCopy);
     if FileExists(StrayTmp) then DeleteFile(StrayTmp);
     if FileExists(BackupFile) then DeleteFile(BackupFile);
+  end;
+end;
+
+procedure TMp3Testv24.TestCompressedAndUnsyncFrames;
+  procedure WriteBE32(S: TStream; V: DWord);
+  var
+    BE: DWord;
+  begin
+    BE := NtoBE(V);
+    S.WriteBuffer(BE, 4);
+  end;
+
+  procedure WriteBE16(S: TStream; V: Word);
+  var
+    BE: Word;
+  begin
+    BE := NtoBE(V);
+    S.WriteBuffer(BE, 2);
+  end;
+
+var
+  RawPayload, CompPayload, TagStream: TMemoryStream;
+  Comp: TCompressionStream;
+  Parsed: TID3Tags;
+  Hdr: TID3Header;
+  DummyBmp, DummyPng, ReadBackBytes: rawbytestring;
+  DLI, TagLen: DWord;
+  FID: array[0..3] of AnsiChar;
+begin
+  // 1. Test ID3v2.4 compressed APIC (flags = $0009: compression + data length indicator)
+  DummyBmp := 'BM' + StringOfChar(#$41, 128);
+  RawPayload := TMemoryStream.Create;
+  CompPayload := TMemoryStream.Create;
+  TagStream := TMemoryStream.Create;
+  Parsed := TID3Tags.Create;
+  try
+    RawPayload.WriteByte(0); // ISO-8859-1
+    RawPayload.WriteBuffer(PAnsiChar('image/bmp' + #0)^, 10);
+    RawPayload.WriteByte(3); // Front cover
+    RawPayload.WriteByte(0); // Empty description
+    RawPayload.WriteBuffer(DummyBmp[1], Length(DummyBmp));
+
+    Comp := TCompressionStream.Create(clDefault, CompPayload, False);
+    try
+      Comp.WriteBuffer(RawPayload.Memory^, RawPayload.Size);
+    finally
+      Comp.Free;
+    end;
+
+    Hdr.Marker := ID3_HEADER_MARKER;
+    Hdr.Version := 4;
+    Hdr.Flags := 0;
+    TagLen := (10 + 4 + CompPayload.Size) + (10 + 7);
+    Hdr.size := SyncSafe_Encode(TagLen);
+    TagStream.WriteBuffer(Hdr, SizeOf(Hdr));
+
+    FID := 'APIC';
+    TagStream.WriteBuffer(FID, 4);
+    DLI := SyncSafe_Encode(4 + CompPayload.Size);
+    TagStream.WriteBuffer(DLI, 4);
+    WriteBE16(TagStream, $0009); // Compression ($0008) + Data Length Indicator ($0001)
+    DLI := SyncSafe_Encode(RawPayload.Size);
+    TagStream.WriteBuffer(DLI, 4);
+    TagStream.WriteBuffer(CompPayload.Memory^, CompPayload.Size);
+
+    // 2. Also test ID3v2.4 frame-level unsync ($0002): UTF-16LE 'ÿ' (#$00FF -> $FF $00 unsynced as $FF $00 $00)
+    FID := 'TIT2';
+    TagStream.WriteBuffer(FID, 4);
+    DLI := SyncSafe_Encode(7);
+    TagStream.WriteBuffer(DLI, 4);
+    WriteBE16(TagStream, $0002);
+    TagStream.WriteByte($01); // UTF-16 BOM
+    TagStream.WriteByte($FF);
+    TagStream.WriteByte($00); // inserted unsync zero after BOM $FF
+    TagStream.WriteByte($FE);
+    TagStream.WriteByte($FF); // low byte of U+00FF
+    TagStream.WriteByte($00); // inserted unsync zero
+    TagStream.WriteByte($00); // high byte of U+00FF
+
+    TagStream.Position := 0;
+    AssertTrue(Parsed.ReadFromStream(TagStream));
+    AssertEquals(1, Parsed.ImageCount);
+    AssertEquals('image/bmp', Parsed.Images[0].MIMEType);
+    AssertEquals(Length(DummyBmp), Parsed.Images[0].Image.Size);
+    SetLength(ReadBackBytes, Parsed.Images[0].Image.Size);
+    Parsed.Images[0].Image.Position := 0;
+    Parsed.Images[0].Image.ReadBuffer(ReadBackBytes[1], Length(ReadBackBytes));
+    AssertEquals(DummyBmp, ReadBackBytes);
+    AssertEquals('ÿ', Parsed.GetCommonTags.Title);
+  finally
+    Parsed.Free;
+    TagStream.Free;
+    CompPayload.Free;
+    RawPayload.Free;
+  end;
+
+  // 3. Test ID3v2.3 compressed APIC (flags = $0080: compression + 4-byte BE uncompressed size)
+  DummyPng := #137'PNG'#13#10#26#10 + StringOfChar(#$55, 96);
+  RawPayload := TMemoryStream.Create;
+  CompPayload := TMemoryStream.Create;
+  TagStream := TMemoryStream.Create;
+  Parsed := TID3Tags.Create;
+  try
+    RawPayload.WriteByte(0);
+    RawPayload.WriteBuffer(PAnsiChar('image/png' + #0)^, 10);
+    RawPayload.WriteByte(3);
+    RawPayload.WriteByte(0);
+    RawPayload.WriteBuffer(DummyPng[1], Length(DummyPng));
+
+    Comp := TCompressionStream.Create(clDefault, CompPayload, False);
+    try
+      Comp.WriteBuffer(RawPayload.Memory^, RawPayload.Size);
+    finally
+      Comp.Free;
+    end;
+
+    Hdr.Marker := ID3_HEADER_MARKER;
+    Hdr.Version := 3;
+    Hdr.Flags := 0;
+    Hdr.size := SyncSafe_Encode(10 + 4 + CompPayload.Size);
+    TagStream.WriteBuffer(Hdr, SizeOf(Hdr));
+
+    FID := 'APIC';
+    TagStream.WriteBuffer(FID, 4);
+    WriteBE32(TagStream, 4 + CompPayload.Size);
+    WriteBE16(TagStream, $0080); // ID3v2.3 compression flag
+    WriteBE32(TagStream, RawPayload.Size);
+    TagStream.WriteBuffer(CompPayload.Memory^, CompPayload.Size);
+
+    TagStream.Position := 0;
+    AssertTrue(Parsed.ReadFromStream(TagStream));
+    AssertEquals(1, Parsed.ImageCount);
+    AssertEquals('image/png', Parsed.Images[0].MIMEType);
+    AssertEquals(Length(DummyPng), Parsed.Images[0].Image.Size);
+    SetLength(ReadBackBytes, Parsed.Images[0].Image.Size);
+    Parsed.Images[0].Image.Position := 0;
+    Parsed.Images[0].Image.ReadBuffer(ReadBackBytes[1], Length(ReadBackBytes));
+    AssertEquals(DummyPng, ReadBackBytes);
+  finally
+    Parsed.Free;
+    TagStream.Free;
+    CompPayload.Free;
+    RawPayload.Free;
   end;
 end;
 
