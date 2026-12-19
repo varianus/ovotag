@@ -29,6 +29,7 @@ type
     procedure TestSampling;
     procedure TestClearedFramesAndSizeSync;
     procedure TestCompressedAndUnsyncFrames;
+    procedure TestEmbeddedNulExtraction;
   end;
 
 
@@ -314,6 +315,31 @@ begin
     CompPayload.Free;
     RawPayload.Free;
   end;
+end;
+
+procedure TMp3Testv24.TestEmbeddedNulExtraction;
+const
+  Utf16LeBuf: array[0..13] of byte = (
+    $FF, $FE, Ord('A'), 0, Ord('B'), 0, 0, 0, Ord('C'), 0, Ord('D'), 0, 0, 0
+  );
+  Utf16BeBuf: array[0..11] of byte = (
+    0, Ord('X'), 0, Ord('Y'), 0, 0, 0, Ord('Z'), 0, 0, 0, Ord('!')
+  );
+  Utf16BomOnly: array[0..3] of byte = (
+    $FF, $FE, 0, 0
+  );
+  Utf8Buf: array[0..6] of byte = (
+    Ord('F'), Ord('o'), Ord('o'), 0, Ord('B'), Ord('a'), Ord('r')
+  );
+  AnsiBuf: array[0..6] of byte = (
+    Ord('H'), Ord('i'), 0, Ord('E'), Ord('x'), Ord('t'), 0
+  );
+begin
+  AssertEquals('AB', ExtractString(1, @Utf16LeBuf[0], SizeOf(Utf16LeBuf)));
+  AssertEquals('XY', ExtractString(2, @Utf16BeBuf[0], SizeOf(Utf16BeBuf)));
+  AssertEquals('', ExtractString(1, @Utf16BomOnly[0], SizeOf(Utf16BomOnly)));
+  AssertEquals('Foo', ExtractString(3, @Utf8Buf[0], SizeOf(Utf8Buf)));
+  AssertEquals('Hi', ExtractString(0, @AnsiBuf[0], SizeOf(AnsiBuf)));
 end;
 
 initialization

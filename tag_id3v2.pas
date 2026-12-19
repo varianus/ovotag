@@ -806,7 +806,7 @@ begin
   if (EncodingByte = $01) or (EncodingByte = $02) then
   begin
     I := 5;
-    while I < (size - 1) do
+    while I + 1 <= size do
     begin
       if (Data[I] = #00) and (Data[I + 1] = #00) then
       begin
@@ -819,18 +819,23 @@ begin
     if SeparatorIdx <> -1 then
     begin
       DescBytes    := Copy(Data, 5, SeparatorIdx - 5);
-      CommentBytes := Copy(Data, SeparatorIdx + 2, (size - SeparatorIdx + 2));
+      if SeparatorIdx + 2 <= size then
+        CommentBytes := Copy(Data, SeparatorIdx + 2, size - SeparatorIdx - 1)
+      else
+        SetLength(CommentBytes, 0);
     end
     else
     begin
-      DescBytes := Copy(Data, 5, Size - 5);
+      if size >= 5 then
+        DescBytes := Copy(Data, 5, size - 4)
+      else
+        SetLength(DescBytes, 0);
       SetLength(CommentBytes, 0);
     end;
   end
   else
-
   begin
-    for I := 5 to (size - 1) do
+    for I := 5 to size do
       if Data[I] = #00 then
       begin
         SeparatorIdx := I;
@@ -840,11 +845,17 @@ begin
     if SeparatorIdx <> -1 then
   begin
       DescBytes    := Copy(Data, 5, SeparatorIdx - 5);
-      CommentBytes := Copy(Data, SeparatorIdx + 1, (size - SeparatorIdx + 1));
+      if SeparatorIdx + 1 <= size then
+        CommentBytes := Copy(Data, SeparatorIdx + 1, size - SeparatorIdx)
+      else
+        SetLength(CommentBytes, 0);
   end
   else
   begin
-      DescBytes := Copy(Data, 5, Size - 5);
+      if size >= 5 then
+        DescBytes := Copy(Data, 5, size - 4)
+      else
+        SetLength(DescBytes, 0);
       SetLength(CommentBytes, 0);
     end;
   end;
