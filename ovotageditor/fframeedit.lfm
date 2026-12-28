@@ -1,0 +1,122 @@
+object fmFrameEdit: TfmFrameEdit
+  Left = 420
+  Height = 320
+  Top = 240
+  Width = 460
+  BorderStyle = bsDialog
+  Caption = 'Edit Frame'
+  ClientHeight = 320
+  ClientWidth = 460
+  Position = poOwnerFormCenter
+  OnShow = FormShow
+  object lblFrameID: TLabel
+    Left = 12
+    Height = 17
+    Top = 14
+    Width = 120
+    Caption = 'Frame ID / Tag Name'
+  end
+  object cmbFrameID: TComboBox
+    Left = 12
+    Height = 27
+    Top = 34
+    Width = 436
+    Anchors = [akTop, akLeft, akRight]
+    ItemHeight = 0
+    TabOrder = 0
+    OnChange = cmbFrameIDChange
+  end
+  object pnlCommExtra: TPanel
+    Left = 12
+    Height = 58
+    Top = 66
+    Width = 436
+    Anchors = [akTop, akLeft, akRight]
+    BevelOuter = bvNone
+    ClientHeight = 58
+    ClientWidth = 436
+    TabOrder = 1
+    Visible = False
+    object lblLang: TLabel
+      Left = 0
+      Height = 17
+      Top = 2
+      Width = 90
+      Caption = 'Language (3)'
+    end
+    object edLang: TEdit
+      Left = 0
+      Height = 27
+      Top = 22
+      Width = 90
+      MaxLength = 3
+      TabOrder = 0
+      Text = 'eng'
+    end
+    object lblDesc: TLabel
+      Left = 102
+      Height = 17
+      Top = 2
+      Width = 120
+      Caption = 'Description'
+    end
+    object edDesc: TEdit
+      Left = 102
+      Height = 27
+      Top = 22
+      Width = 334
+      Anchors = [akTop, akLeft, akRight]
+      TabOrder = 1
+    end
+  end
+  object lblValue: TLabel
+    Left = 12
+    Height = 17
+    Top = 128
+    Width = 60
+    Caption = 'Value'
+  end
+  object meValue: TMemo
+    Left = 12
+    Height = 114
+    Top = 148
+    Width = 436
+    Anchors = [akTop, akLeft, akRight, akBottom]
+    ScrollBars = ssAutoVertical
+    TabOrder = 2
+  end
+  object pnlButtons: TPanel
+    Left = 0
+    Height = 44
+    Top = 276
+    Width = 460
+    Align = alBottom
+    BevelOuter = bvNone
+    ClientHeight = 44
+    ClientWidth = 460
+    TabOrder = 3
+    object btnOK: TButton
+      Left = 282
+      Height = 28
+      Top = 8
+      Width = 80
+      Anchors = [akRight, akBottom]
+      Caption = 'OK'
+      Default = True
+      ModalResult = 1
+      TabOrder = 0
+      OnClick = btnOKClick
+    end
+    object btnCancel: TButton
+      Left = 368
+      Height = 28
+      Top = 8
+      Width = 80
+      Anchors = [akRight, akBottom]
+      Cancel = True
+      Caption = 'Cancel'
+      ModalResult = 2
+      TabOrder = 1
+    end
+  end
+end
