@@ -58,7 +58,7 @@ jobs:
         git submodule update
     - name: Install Dependencies
       if: env.OS == 'ubuntu-latest'
-      run: sudo apt-get update && sudo apt-get install binutils-mingw-w64-x86-64 && sudo ln -s /usr/bin/x86_64-w64-mingw32-windres /usr/bin/windres
+      run: sudo apt-get update && sudo apt-get install libgtk-3-dev binutils-mingw-w64-x86-64 && sudo ln -s /usr/bin/x86_64-w64-mingw32-windres /usr/bin/windres
 
     - name: Install Lazarus
       shell: python
